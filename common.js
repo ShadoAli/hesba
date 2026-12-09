@@ -16,12 +16,21 @@
     t.textContent = msg; t.classList.add("show");
     clearTimeout(H._tt); H._tt = setTimeout(function () { t.classList.remove("show"); }, 1800);
   };
+  H.copy = function (text, msg) {
+    var done = function () { H.toast(msg || "تم النسخ"); };
+    var old = function () {
+      var i = document.createElement("textarea"); i.value = text; i.setAttribute("readonly", ""); i.style.position = "fixed"; i.style.opacity = "0";
+      document.body.appendChild(i); i.select();
+      try { document.execCommand("copy"); done(); } catch (e) { H.toast("تعذّر النسخ"); }
+      i.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, old); else old();
+  };
   H.share = function () {
-    var url = location.href.split("#")[0].split("?")[0], title = document.title;
+    // H.shareURL is set by app.js on calculator pages and carries the inputs as ?id=value
+    var url = H.shareURL ? H.shareURL() : location.href.split("#")[0].split("?")[0], title = document.title;
     if (navigator.share) { navigator.share({ title: title, url: url }).catch(function () {}); return; }
-    var done = function () { H.toast("تم نسخ الرابط"); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, function () { H.toast(url); });
-    else { var i = document.createElement("input"); i.value = url; document.body.appendChild(i); i.select(); try { document.execCommand("copy"); done(); } catch (e) { H.toast(url); } i.remove(); }
+    H.copy(url, "تم نسخ الرابط");
   };
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-share]");

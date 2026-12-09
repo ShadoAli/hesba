@@ -7,8 +7,31 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "id": "./",
+  "categories": [
+    "finance",
+    "utilities"
+  ],
   "background_color": "#faf7f0",
   "theme_color": "#faf7f0",
+  "shortcuts": [
+    {
+      "name": "موعد نزول الراتب",
+      "url": "salary-date.html"
+    },
+    {
+      "name": "حساب مكافأة نهاية الخدمة",
+      "url": "end-of-service.html"
+    },
+    {
+      "name": "تاريخ اليوم هجري وميلادي",
+      "url": "today.html"
+    },
+    {
+      "name": "كم باقي على رمضان",
+      "url": "ramadan.html"
+    }
+  ],
   "icons": [
     {
       "src": "icon-192.png",

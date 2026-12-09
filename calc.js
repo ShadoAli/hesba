@@ -197,6 +197,91 @@
     return { greg: g, hijri: h, hijriBirth: hb, totalDays: totalDays, next: next, daysToNext: daysToNext };
   }
 
+  // ---- percentages and discounts ----
+  function pctOf(p, x) { return x * p / 100; }
+  function whatPct(part, whole) { return whole ? part / whole * 100 : 0; }
+  function pctChange(from, to) { return from ? (to - from) / from * 100 : 0; }
+  // price after one or two stacked discounts (the second applies to the already reduced price)
+  function discount(price, p1, p2) {
+    var after1 = price * (1 - Math.min(p1 || 0, 100) / 100);
+    var final = after1 * (1 - Math.min(p2 || 0, 100) / 100);
+    return { final: final, saved: price - final, effective: price ? (price - final) / price * 100 : 0 };
+  }
+  function originalPrice(sale, p) { return p >= 100 ? 0 : sale / (1 - p / 100); }
+
+  // ---- annual leave (Labor Law art. 109: at least 21 days, 30 after 5 continuous years with the employer) ----
+  function daysBetween(a, b) { return Math.round((noon(b) - noon(a)) / DAY); }
+  function leave(o) {
+    var s = diffYMD(o.start, o.asOf, gregMonthLen), years = ymdToYears(s.y, s.m, s.d);
+    var rate = s.y >= 5 ? 30 : 21;
+    var anniv = { y: o.start.y + s.y, m: o.start.m, d: o.start.d };
+    if (anniv.m === 2 && anniv.d === 29 && daysInGregMonth(anniv.y, 1) < 29) anniv = { y: anniv.y, m: 3, d: 1 };
+    var sinceAnniv = Math.max(0, daysBetween(anniv, o.asOf));
+    var accrued = rate * sinceAnniv / 365;
+    var daily = (o.wage || 0) / 30;
+    var days = o.balance != null ? o.balance : accrued;
+    return { years: years, service: s, rate: rate, sinceAnniv: sinceAnniv, accrued: accrued, daily: daily, days: days, value: days * daily };
+  }
+
+  // ---- overtime (Labor Law art. 107: hourly wage + 50% of the basic hourly wage); hours/day is an assumption ----
+  function overtime(o) {
+    var perDay = o.hoursPerDay || 8, div = 30 * perDay;
+    var hourly = (o.total || 0) / div, basicHourly = (o.basic || 0) / div;
+    var rate = hourly + basicHourly * 0.5;
+    return { hourly: hourly, basicHourly: basicHourly, rate: rate, pay: rate * (o.hours || 0) };
+  }
+
+  // ---- days between two dates ----
+  function dateSpan(a, b, inclusive) {
+    var days = daysBetween(a, b) + (inclusive ? 1 : 0);
+    var work = 0, n = days, w = weekdayOf(a.y, a.m, a.d);
+    for (var i = 0; i < n; i++) { var wd = (w + i) % 7; if (wd !== 5 && wd !== 6) work++; }
+    return { days: days, weeks: Math.floor(days / 7), rem: days % 7, ymd: diffYMD(a, b, gregMonthLen), work: work };
+  }
+
+  // ---- savings (monthly deposits at month end, monthly compounding of an annual return) ----
+  function savings(o) {
+    var n = o.months || 0, i = (o.rate || 0) / 1200, g = Math.pow(1 + i, n), init = o.initial || 0;
+    var fvInit = init * g, factor = i ? (g - 1) / i : n;
+    if (o.goal != null) {
+      var need = Math.max(0, o.goal - fvInit), monthly = factor ? need / factor : 0;
+      return { monthly: monthly, total: o.goal, deposits: init + monthly * n, growth: Math.max(0, o.goal - init - monthly * n) };
+    }
+    var total = fvInit + (o.monthly || 0) * factor, dep = init + (o.monthly || 0) * n;
+    return { monthly: o.monthly || 0, total: total, deposits: dep, growth: total - dep };
+  }
+
+  // ---- calendar file (.ics) with all-day events: [{uid, date:{y,m,d}, title, note}] ----
+  function ics(events, nowMs) {
+    var p2 = function (n) { return n < 10 ? "0" + n : "" + n; };
+    var ds = function (g) { return g.y + p2(g.m) + p2(g.d); };
+    var n = new Date(nowMs);
+    var stamp = n.getUTCFullYear() + p2(n.getUTCMonth() + 1) + p2(n.getUTCDate()) + "T" + p2(n.getUTCHours()) + p2(n.getUTCMinutes()) + p2(n.getUTCSeconds()) + "Z";
+    var esc = function (t) { return String(t || "").replace(/[\\;,]/g, function (c) { return "\\" + c; }).replace(/\n/g, "\\n"); };
+    var L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Hesba//AR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+    events.forEach(function (e) {
+      var end = gregOf(noon(e.date) + DAY);
+      L.push("BEGIN:VEVENT", "UID:" + e.uid + "-" + ds(e.date) + "@hesba", "DTSTAMP:" + stamp,
+        "DTSTART;VALUE=DATE:" + ds(e.date), "DTEND;VALUE=DATE:" + ds(end), "SUMMARY:" + esc(e.title),
+        "TRANSP:TRANSPARENT");
+      if (e.note) L.push("DESCRIPTION:" + esc(e.note));
+      L.push("END:VEVENT");
+    });
+    L.push("END:VCALENDAR");
+    return L.join("\r\n") + "\r\n";
+  }
+
+  // ---- input parsing: accepts 1,250.5 / ١٬٢٥٠٫٥ / ۱۲۵۰ ; returns null for empty, NaN for invalid ----
+  function parseNum(str) {
+    var t = String(str == null ? "" : str).trim();
+    if (!t) return null;
+    t = t.replace(/[\u0660-\u0669]/g, function (c) { return String(c.charCodeAt(0) - 0x660); })
+      .replace(/[\u06F0-\u06F9]/g, function (c) { return String(c.charCodeAt(0) - 0x6F0); })
+      .replace(/[\u066B]/g, ".").replace(/[,\u066C\s\u060C]/g, "").replace(/[%\u066A]$/, "");
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(t)) return NaN;
+    return parseFloat(t);
+  }
+
   var api = {
     DAY: DAY, HOUR: HOUR, RIYADH: RIYADH,
     diffYMD: diffYMD, serviceFromDates: serviceFromDates, ymdToYears: ymdToYears, eosAward: eosAward, resignFraction: resignFraction, eos: eos,
@@ -205,7 +290,9 @@
     financeFlat: financeFlat, apr: apr, finance: finance,
     weekdayOf: weekdayOf, payday: payday, riyadhToday: riyadhToday, midnightRiyadh: midnightRiyadh, nextPaydays: nextPaydays, countdown: countdown,
     noon: noon, hijriOf: hijriOf, gregOf: gregOf, findHijri: findHijri, hijriMonthLen: hijriMonthLenSafe,
-    nextHijriEvent: nextHijriEvent, nextFixedEvent: nextFixedEvent, age: age, dateKey: dateKey
+    nextHijriEvent: nextHijriEvent, nextFixedEvent: nextFixedEvent, age: age, dateKey: dateKey, parseNum: parseNum,
+    pctOf: pctOf, whatPct: whatPct, pctChange: pctChange, discount: discount, originalPrice: originalPrice,
+    daysBetween: daysBetween, leave: leave, overtime: overtime, dateSpan: dateSpan, savings: savings, ics: ics
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.HesbaCalc = api;
