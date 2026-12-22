@@ -20,11 +20,11 @@ h2{font-size:1.2rem;margin:22px 0 8px;font-weight:800}
 input,select{width:100%;min-height:46px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 12px;font-size:1rem}
 input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--accent)}
 .check{display:flex;align-items:center;gap:10px;margin:0 0 12px;font-weight:700}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:10px}
 .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 .hide{display:none!important}
-.big{font-size:2.1rem;font-weight:800;line-height:1.2;margin:2px 0}
-.bigc{display:flex;gap:8px;justify-content:center;direction:rtl;margin:8px 0}
+.big{overflow-wrap:anywhere;font-size:2.1rem;font-weight:800;line-height:1.2;margin:2px 0}
+.bigc{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;direction:rtl;margin:8px 0}
 .bigc div{background:var(--tile);border-radius:12px;padding:8px 6px;min-width:72px;text-align:center}
 .bigc b{display:block;font-size:2rem;line-height:1.1;font-variant-numeric:tabular-nums}
 .bigc small{color:var(--muted)}
@@ -108,4 +108,5 @@ h1:focus{outline:none}
 body[data-page=paydays] #out,body[data-page=events] #out{min-height:300px}
 body[data-page=today] #out{min-height:520px}
 .crumbs a,footer a{display:inline-block;padding:2px 0;min-height:24px}
-.row b{white-space:nowrap}
+.row b{flex-shrink:0;max-width:65%}
+.card,.res{overflow-x:auto}

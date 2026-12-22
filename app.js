@@ -3,7 +3,12 @@
   "use strict";
   var C = window.HesbaCalc, H = window.Hesba;
   var $ = function (id) { return document.getElementById(id); };
-  var num = function (id) { var v = C.parseNum($(id).value); return isFinite(v) && v > 0 ? v : 0; };
+  // The number in a field. One comma with one or two digits after it is a decimal point (2,5 is 2.5, not 25; 1234,50 is 1234.5).
+  var readNum = function (e) {
+    if (e._grouped) return C.parseNum(e.value);          // 1,234 as we wrote it, less one digit, is 123
+    return C.parseNum(e.value.trim().replace(/^([\d٠-٩۰-۹]+)[,،]([\d٠-٩۰-۹]{1,2})(\s*[%٪]?)$/, "$1.$2$3"));
+  };
+  var num = function (id) { var v = readNum($(id)); return isFinite(v) && v > 0 ? v : 0; };
   var row = function (l, v, cls) { return '<div class="row"><span>' + l + '</span><b' + (cls ? ' class="' + cls + '"' : '') + '>' + v + '</b></div>'; };
   var pad = function (n) { return n < 10 ? "0" + n : "" + n; };
   var iso = function (p) { return p.y + "-" + pad(p.m) + "-" + pad(p.d); };
@@ -16,18 +21,19 @@
   var out = function (html) { $("out").innerHTML = html; };
   // ---- inputs: validation, formatting, shareable links (?id=value) and remembered values ----
   var KEY = "hesba:" + (location.pathname.split("/").pop() || "index.html").replace(".html", "");
-  var QS = new URLSearchParams(location.search), bound = [];
+  var QS = new URLSearchParams(location.search), bound = [], runs = [];
+  var NOW = { end: 1, asof: 1 };                             // dates that start as today: remembered for that day only
   var stored = (function () { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } })();
   var check = function (e) {
     if (!e.hasAttribute("data-num")) return;
-    var v = C.parseNum(e.value), bad = v !== null && !(v >= 0);
+    var v = readNum(e), bad = v !== null && !(v >= 0);
     e.setAttribute("aria-invalid", bad ? "true" : "false");
     e.parentNode.classList.toggle("inv", bad);
   };
   var pretty = function (e) {
     if (!e.hasAttribute("data-money")) return;
-    var v = C.parseNum(e.value);
-    if (v !== null && v >= 0) e.value = H.fmt(v, 2);
+    var v = readNum(e);
+    if (v !== null && v >= 0) { e.value = H.fmt(v, 2); e._grouped = e.value.indexOf(",") > 0; }
   };
   var setVal = function (e, v) {
     if (e.type === "checkbox") e.checked = v === "1" || v === true;
@@ -36,12 +42,12 @@
   };
   var valOf = function (e) {
     if (e.type === "checkbox") return e.checked ? "1" : "";
-    if (e.hasAttribute("data-num")) { var v = C.parseNum(e.value); return v === null || isNaN(v) ? "" : String(v); }
+    if (e.hasAttribute("data-num")) { var v = readNum(e); return v === null || isNaN(v) ? "" : String(v); }
     return e.value;
   };
   var save = function () {
-    var o = {};
-    bound.forEach(function (b) { if (b.store && b.id !== "end") { var e = $(b.id), v = valOf(e); if (v !== "") o[b.id] = v; } });
+    var o = { _day: iso(today()) };
+    bound.forEach(function (b) { if (b.store) { var e = $(b.id), v = valOf(e); if (v !== "") o[b.id] = v; } });
     try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {}
   };
   H.shareURL = function () {
@@ -54,25 +60,39 @@
     });
     return location.href.split("#")[0].split("?")[0] + (any ? "?" + q.toString() : "");
   };
+  // A link with numbers in it shows the sender's result only: nothing the reader typed before is mixed in.
+  var shared = Array.from(QS.keys()).some(function (id) { return $(id) && /^(INPUT|SELECT)$/.test($(id).tagName); });
   var bind = function (ids, fn, opts) {
     var store = !(opts && opts.store === false);
+    // a field marked wrong is not read as 0: no answer until it is right
+    var run = function () {
+      fn();
+      if (!ids.some(function (id) { var e = $(id); return e && e.getAttribute("aria-invalid") === "true" && !e.closest(".hide"); })) return;
+      if (opts && opts.bad) opts.bad(); else out('<p class="note">صحّح الرقم المعلَّم</p>');
+    };
+    runs.push(function () { ids.forEach(function (id) { if ($(id)) check($(id)); }); run(); });
     ids.forEach(function (id) {
       var e = $(id); if (!e) return;
       bound.push({ id: id, store: store });
       if (QS.has(id)) setVal(e, QS.get(id));
-      else if (store && stored && stored[id] != null) setVal(e, stored[id]);
+      else if (!shared && store && (!NOW[id] || (stored && stored._day === iso(today()))) && stored && stored[id] != null) setVal(e, stored[id]);
       check(e);
-      var on = function () { check(e); fn(); save(); };
+      var on = function () { check(e); run(); save(); };
       e.addEventListener("input", on); e.addEventListener("change", on);
-      if (e.hasAttribute("data-money")) e.addEventListener("blur", function () { pretty(e); });
+      if (e.hasAttribute("data-money")) {
+        e.addEventListener("blur", function () { pretty(e); });
+        e.addEventListener("input", function (ev) { if (!/[,،]/.test(e.value) || /Paste|Drop/.test(ev.inputType) || (ev.data || "").length > 1) e._grouped = false; });
+      }
       if (e.tagName === "INPUT" && e.type !== "checkbox") e.addEventListener("keydown", function (ev) {
         if (ev.key !== "Enter") return;
         ev.preventDefault(); e.blur();
         var r = $("out") || e.closest(".card"); if (r && r.scrollIntoView) r.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       });
     });
-    fn();
+    run();
   };
+  // Back to a page the browser drew again: it puts the typed values back without telling anyone.
+  addEventListener("pageshow", function () { setTimeout(function () { runs.forEach(function (r) { r(); }); }, 0); });
   var today = function () { return C.riyadhToday(Date.now()); };
   var W = { y: ["سنة", "سنتان", "سنوات", "سنة"], m: ["شهر", "شهران", "أشهر", "شهرًا"], d: ["يوم", "يومان", "أيام", "يومًا"], w: ["أسبوع", "أسبوعان", "أسابيع", "أسبوعًا"] };
   // Arabic counted nouns: 1 يوم، يومان، 3-10 أيام، 11-99 يومًا، 100 يوم، 103 أيام، 111 يومًا
@@ -88,7 +108,7 @@
     if (a.y) p.push(cnt(a.y, "y")); if (a.m) p.push(cnt(a.m, "m")); if (a.d || !p.length) p.push(cnt(a.d, "d"));
     return p.join(" و");
   };
-  var daysTxt = function (n) { return n === Math.round(n) ? cnt(n, "d") : H.fmt(n, 1) + " يوم"; };
+  var daysTxt = function (n) { return n === 2 ? "يومين" : n === Math.round(n) ? cnt(n, "d") : H.fmt(n, 2) + " يوم"; };          // after "بدل"
 
   var pages = {};
 
@@ -110,7 +130,7 @@
         var s = C.serviceFromDates(a, b); years = s.total; label = ymd({ y: s.years, m: s.months, d: s.days });
       } else {
         var y = num("yy"), m = num("mm"), d = num("dd");
-        years = C.ymdToYears(y, m, d); label = ymd({ y: y, m: m, d: d });
+        years = C.ymdToYears(y, m, d); label = ymd(C.wholeYMD(y, m, d));
       }
       if (!wage || !years) return out('<p class="note">أدخل الأجر والمدة</p>');
       var r = C.eos(years, wage, $("reason").value);
@@ -151,14 +171,14 @@
 
   // ---- zakat ----
   pages.zakat = function () {
-    bind(["cash", "gold", "trade", "invest", "owed", "debts", "price", "greg"], function () {
-      var z = C.zakat({ cash: num("cash"), gold: num("gold"), trade: num("trade"), invest: num("invest"), owed: num("owed"), debts: num("debts"), goldPrice: num("price"), gregorian: $("greg").checked });
+    bind(["cash", "gold", "trade", "invest", "owed", "debts", "price", "silver", "greg"], function () {
+      var z = C.zakat({ cash: num("cash"), gold: num("gold"), trade: num("trade"), invest: num("invest"), owed: num("owed"), debts: num("debts"), goldPrice: num("price"), silverPrice: num("silver"), gregorian: $("greg").checked });
       if (!z.assets) return out('<p class="note">أدخل أموالك</p>');
-      var h = '<div class="card res"><div class="tag">الزكاة الواجبة</div><div class="big">' + H.money(z.zakat) + '</div>' +
+      var h = '<div class="card res"><div class="tag">' + (z.checked ? "الزكاة الواجبة" : "الزكاة إن بلغ مالك النصاب") + '</div><div class="big">' + H.money(z.zakat) + '</div>' +
         row("إجمالي الأموال", H.money(z.assets)) + row("صافي الأموال بعد الديون", H.money(z.net)) +
         row("نسبة الزكاة", H.fmt(z.rate, 4) + "%");
-      if (z.checked) h += row("النصاب (85 جرام ذهب)", H.money(z.nisab)) + row("بلغ النصاب؟", z.due ? "نعم" : "لا", z.due ? "" : "bad");
-      else h += '<p class="note">أدخل سعر جرام الذهب للتحقق من النصاب</p>';
+      if (z.checked) h += row(z.metal === "silver" ? "النصاب (595 جرام فضة)" : "النصاب (85 جرام ذهب)", H.money(z.nisab)) + row("بلغ النصاب؟", z.due ? "نعم" : "لا", z.due ? "" : "bad");
+      else h += '<p class="note">أدخل سعر جرام ' + (z.goldOnly ? "الذهب" : "الفضة") + ' للتحقق من النصاب</p>';
       out(h + "</div>");
     });
   };
@@ -180,12 +200,14 @@
     bind(["amount", "rate", "months", "feeType", "fee"], function () {
       var amount = num("amount"), months = Math.round(num("months"));
       var pct = $("feeType").value === "pct";
-      $("feeLabel").textContent = pct ? "رسوم إدارية (%) حتى 1%" : "رسوم إدارية (ريال)";
+      $("feeLabel").textContent = pct ? "رسوم إدارية (%) حتى 0.5%" : "رسوم إدارية (ريال)";
       if (!amount || !months) return out('<p class="note">أدخل المبلغ والمدة</p>');
+      if ((pct ? amount * num("fee") / 100 : num("fee")) >= amount) return out('<p class="bad">يجب أن تقل الرسوم عن المبلغ</p>');
       var r = C.finance({ amount: amount, rate: num("rate"), months: months, feeType: $("feeType").value, fee: num("fee") });
       out('<div class="card res"><div class="tag">القسط الشهري</div><div class="big">' + H.money(r.monthly) + '</div>' +
         row("إجمالي الربح", H.money(r.profit)) + row("إجمالي السداد", H.money(r.total)) +
         (r.fee ? row("الرسوم الإدارية", H.money(r.fee)) + row("المبلغ الصافي", H.money(r.net)) : "") +
+        (r.feeOver ? '<p class="bad">الحد الأعلى للرسوم ' + H.money(r.feeCap) + "</p>" : "") +
         row("معدل النسبة السنوي", H.fmt(r.apr, 2) + "%") +
         '<p class="note">المعدل السنوي يحسب الرصيد المتناقص بعد الرسوم</p></div>');
     });
@@ -198,10 +220,10 @@
       var a = parseISO($("start").value), b = parseISO($("asof").value);
       if (!a || !b) return out('<p class="note">أدخل تاريخ بداية العمل</p>');
       if (C.dateKey(b) < C.dateKey(a)) return out('<p class="bad">تاريخ الحساب قبل البداية</p>');
-      var bal = C.parseNum($("balance").value), r = C.leave({ start: a, asOf: b, wage: num("wage"), balance: bal >= 0 ? bal : null });
+      var bal = readNum($("balance")), r = C.leave({ start: a, asOf: b, wage: num("wage"), balance: bal >= 0 ? bal : null });
       out('<div class="card res"><div class="tag">إجازتك السنوية</div><div class="big">' + cnt(r.rate, "d") + '</div>' +
         row("مدة الخدمة", ymd({ y: r.service.y, m: r.service.m, d: r.service.d })) +
-        row("المستحق منذ آخر سنة خدمة", H.fmt(r.accrued, 1) + " يوم") +
+        row("المستحق منذ آخر سنة خدمة", H.fmt(r.accrued, 2) + " يوم") +
         (r.daily ? row("أجر اليوم (الشهري ÷ 30)", H.money(r.daily)) + row("بدل " + daysTxt(r.days), H.money(r.value)) : "") +
         '<p class="note">' + (r.rate === 30 ? "30 يومًا بعد خمس سنوات متصلة" : "21 يومًا، وتصبح 30 بعد خمس سنوات متصلة") + ' (المادة 109). تقديري</p></div>');
     });
@@ -227,11 +249,12 @@
       var goal = $("mode").value === "goal";
       $("gFv").classList.toggle("hide", goal); $("gGoal").classList.toggle("hide", !goal);
       var n = Math.round(num("months"));
+      if (n > 1200) return out('<p class="bad">المدة طويلة جدًا</p>');
       if (!n || (goal ? !num("goal") : !num("monthly") && !num("initial"))) return out('<p class="note">أدخل المبلغ والمدة</p>');
       var r = C.savings({ months: n, rate: num("rate"), initial: num("initial"), monthly: num("monthly"), goal: goal ? num("goal") : null });
       out('<div class="card res"><div class="tag">' + (goal ? "ادخر شهريًا" : "سيصبح ادخارك") + '</div><div class="big">' + H.money(goal ? r.monthly : r.total) + '</div>' +
         row("المدة", cnt(n, "m")) + row("مجموع ما تودعه", H.money(r.deposits)) + (r.growth > 0.005 ? row("العائد المتوقع", H.money(r.growth)) : "") +
-        (goal ? row("الهدف", H.money(r.total)) : "") + (num("rate") ? '<p class="note">العائد افتراضي وغير مضمون</p>' : "") + '</div>');
+        (goal ? row("الهدف", H.money(num("goal"))) + (r.monthly ? "" : row("سيصبح ادخارك", H.money(r.total)) + '<p class="note">ما لديك يكفي</p>') : "") + (num("rate") ? '<p class="note">العائد افتراضي وغير مضمون</p>' : "") + '</div>');
     });
   };
 
@@ -240,15 +263,15 @@
     var res = function (id, tag, html) { $(id).innerHTML = html ? '<div class="card res"><div class="tag">' + tag + '</div><div class="big">' + html + '</div></div>' : ""; };
     bind(["p1", "x1"], function () {
       res("r1", H.fmt(num("p1"), 4) + "% من " + H.fmt(num("x1"), 4), $("p1").value && $("x1").value ? H.fmt(C.pctOf(num("p1"), num("x1")), 4) : "");
-    });
+    }, { bad: function () { res("r1", "", ""); } });
     bind(["a2", "b2"], function () {
       res("r2", H.fmt(num("a2"), 4) + " من " + H.fmt(num("b2"), 4), num("b2") && $("a2").value ? H.fmt(C.whatPct(num("a2"), num("b2")), 2) + "%" : "");
-    });
+    }, { bad: function () { res("r2", "", ""); } });
     bind(["a3", "b3"], function () {
       if (!num("a3") || !$("b3").value) return res("r3", "", "");
       var c = C.pctChange(num("a3"), num("b3"));
       res("r3", "من " + H.fmt(num("a3"), 4) + " إلى " + H.fmt(num("b3"), 4), (c > 0 ? "زيادة " : c < 0 ? "نقص " : "") + H.fmt(Math.abs(c), 2) + "%");
-    });
+    }, { bad: function () { res("r3", "", ""); } });
   };
 
   // ---- discount ----
@@ -288,7 +311,7 @@
     gov: { name: "رواتب الموظفين الحكوميين", day: 27, shift: true, note: "27 من كل شهر ميلادي" },
     citizen: { name: "حساب المواطن", day: 10, shift: true, note: "10 من كل شهر ميلادي" },
     ssd: { name: "الضمان الاجتماعي المطور", day: 1, shift: true, note: "1 من كل شهر ميلادي" },
-    pension: { name: "معاشات التقاعد", day: 1, shift: false, note: "1 من كل شهر ميلادي" }
+    pension: { name: "معاشات التقاعد", day: 1, shift: "before", note: "1 من كل شهر ميلادي" }
   };
   var cdHTML = function (id, secs) {
     return '<div class="bigc" role="timer" aria-live="off" id="cd-' + id + '"><div><b data-k="days">0</b><small>يوم</small></div><div><b data-k="hours">0</b><small>ساعة</small></div><div><b data-k="minutes">0</b><small>دقيقة</small></div>' +
@@ -355,7 +378,7 @@
       var g = C.findHijri(Math.round(num("hy")), Math.round(num("hm")), Math.round(num("hd")));
       $("o2").innerHTML = g ? '<div class="card res"><div class="tag">التاريخ الميلادي</div><div class="big">' + gdate(g) + '</div>' + row("بصيغة رقمية", gshort(g)) + '</div>'
         : '<p class="note">تاريخ غير صحيح (السنة من 1300 إلى 1600)</p>';
-    }, { store: false });
+    }, { store: false, bad: function () {} });
   };
 
   // ---- today's date + the current Hijri month ----
@@ -461,6 +484,10 @@
   };
 
   var page = document.body.dataset.page;
+  // A date page left open past midnight loads the new day; calculators keep what was typed.
+  var opened = C.dateKey(today());
+  var newDay = function () { if (!document.hidden && C.dateKey(today()) !== opened && ["paydays", "events", "today", "index"].indexOf(page) >= 0 && !($("q") && $("q").value)) location.reload(); };
+  document.addEventListener("visibilitychange", newDay); addEventListener("pageshow", newDay); setInterval(newDay, 30000);
   if (page !== "index") {
     var slug = KEY.replace("hesba:", "");
     try {

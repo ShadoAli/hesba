@@ -21,7 +21,7 @@
     var old = function () {
       var i = document.createElement("textarea"); i.value = text; i.setAttribute("readonly", ""); i.style.position = "fixed"; i.style.opacity = "0";
       document.body.appendChild(i); i.select();
-      try { document.execCommand("copy"); done(); } catch (e) { H.toast("تعذّر النسخ"); }
+      try { if (document.execCommand("copy")) done(); else H.toast("تعذّر النسخ"); } catch (e) { H.toast("تعذّر النسخ"); }
       i.remove();
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, old); else old();
@@ -29,7 +29,7 @@
   H.share = function () {
     // H.shareURL is set by app.js on calculator pages and carries the inputs as ?id=value
     var url = H.shareURL ? H.shareURL() : location.href.split("#")[0].split("?")[0], title = document.title;
-    if (navigator.share) { navigator.share({ title: title, url: url }).catch(function () {}); return; }
+    if (navigator.share) { navigator.share({ title: title, url: url }).catch(function (e) { if (!e || e.name !== "AbortError") H.copy(url, "تم نسخ الرابط"); }); return; }
     H.copy(url, "تم نسخ الرابط");
   };
   document.addEventListener("click", function (e) {
